@@ -315,7 +315,16 @@
       const carVisual = result.meshes[0];
       carVisual.parent = carHolder;
 
-      const geometryMeshes = result.meshes.filter((m) => m.getTotalVertices && m.getTotalVertices() > 0);
+      // Masquer le socle/tapis rouge ("fabric") inclus dans ToyCar.glb pour poser les 4 pneus au sol
+      result.meshes.forEach((m) => {
+        if (m.name && m.name.toLowerCase().includes("fabric")) {
+          m.setEnabled(false);
+        }
+      });
+
+      const geometryMeshes = result.meshes.filter(
+        (m) => m.isEnabled() && m.getTotalVertices && m.getTotalVertices() > 0
+      );
       geometryMeshes.forEach((m) => shadowGen.addShadowCaster(m));
 
       // Calcul exact de la boite englobante en espace local de carCollider
@@ -343,25 +352,21 @@
 
       // Fonction d'alignement complet dans la hitbox (orientation + echelle + centrage + roues au sol)
       let extraHeightOffset = 0;
-      const fitCarInHitbox = (autoOrient) => {
+      const fitCarInHitbox = () => {
         carHolder.position.set(0, 0, 0);
         carHolder.scaling.setAll(1);
 
         let b = computeExactLocalBounds();
         let sz = b.max.subtract(b.min);
 
-        if (autoOrient && sz.x > sz.z) {
-          carHolder.rotation.y = Math.PI / 2;
-          b = computeExactLocalBounds();
-          sz = b.max.subtract(b.min);
-        }
-
+        // Echelle uniforme pour epouser l'interieur de la hitbox sans depasser
         const scaleX = (BOX_W * 0.94) / Math.max(sz.x, 0.001);
         const scaleY = (BOX_H * 0.96) / Math.max(sz.y, 0.001);
         const scaleZ = (BOX_D * 0.94) / Math.max(sz.z, 0.001);
         const uniformScale = Math.min(scaleX, scaleY, scaleZ);
         carHolder.scaling.setAll(uniformScale);
 
+        // Centrage exact en X/Z et roues posees au ras du sol (y = -BOX_H * 0.5)
         b = computeExactLocalBounds();
         const center = b.min.add(b.max).scale(0.5);
         carHolder.position.set(
@@ -371,22 +376,22 @@
         );
       };
 
-      // Orientation initiale : ToyCar.glb a son avant sur -X -> +Math.PI/2 l'aligne vers +Z
-      carHolder.rotation.y = Math.PI / 2;
-      fitCarInHitbox(false);
+      // Orientation initiale : -90 degres pour que l'arriere soit face camera et l'avant droit devant (+Z)
+      carHolder.rotation.y = -Math.PI / 2;
+      fitCarInHitbox();
 
       // Boutons d'ajustement manuel disponibles dans le mode Debug
       document.getElementById("btnRotateCar").addEventListener("click", () => {
         carHolder.rotation.y += Math.PI / 2;
-        fitCarInHitbox(false);
+        fitCarInHitbox();
       });
       document.getElementById("btnHeightDown").addEventListener("click", () => {
         extraHeightOffset -= 0.04;
-        fitCarInHitbox(false);
+        fitCarInHitbox();
       });
       document.getElementById("btnHeightUp").addEventListener("click", () => {
         extraHeightOffset += 0.04;
-        fitCarInHitbox(false);
+        fitCarInHitbox();
       });
 
       document.getElementById("status").textContent = "ToyCar.glb PBR + Collisions OK";
@@ -477,4 +482,3 @@
   </script>
 </body>
 </html>
-
