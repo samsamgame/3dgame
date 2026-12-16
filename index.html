@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>PBR Test Arena 3D - Babylon.js</title>
+  <script src="https://cdn.babylonjs.com/babylon.js"></script>
+  <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: #0b0f19;
+      touch-action: none;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #renderCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      outline: none;
+    }
+    .hud-top {
+      position: fixed;
+      top: calc(env(safe-area-inset-top, 10px) + 10px);
+      left: calc(env(safe-area-inset-left, 10px) + 10px);
+      right: calc(env(safe-area-inset-right, 10px) + 10px);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .pill {
+      pointer-events: auto;
+      background: rgba(15, 23, 42, 0.82);
+      color: #f8fafc;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 999px;
+      padding: 9px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    button.pill {
+      cursor: pointer;
+    }
+    button.pill.active {
+      background: rgba(16, 185, 129, 0.85);
+      border-color: #6ee7b7;
+      color: #022c22;
+    }
+    .controls {
+      position: fixed;
+      bottom: calc(env(safe-area-inset-bottom, 12px) + 14px);
+      left: calc(env(safe-area-inset-left, 12px) + 14px);
+      right: calc(env(safe-area-inset-right, 12px) + 14px);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .pad-group {
+      display: flex;
+      gap: 12px;
+      pointer-events: auto;
+    }
+    .btn {
+      width: 68px;
+      height: 68px;
+      border-radius: 18px;
+      background: rgba(30, 41, 59, 0.72);
+      border: 2px solid rgba(255, 255, 255, 0.25);
+      color: #ffffff;
+      font-size: 18px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+    .btn:active, .btn.active {
+      background: rgba(56, 189, 248, 0.65);
+      border-color: #38bdf8;
+      transform: scale(0.95);
+    }
+    .btn-gas {
+      height: 84px;
+      background: rgba(16, 185, 129, 0.45);
+      border-color: rgba(52, 211, 153, 0.65);
+    }
+    .btn-brake {
+      background: rgba(239, 68, 68, 0.4);
+      border-color: rgba(248, 113, 113, 0.6);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="renderCanvas"></canvas>
+
+  <div class="hud-top">
+    <div class="pill" id="status">Chargement ToyCar.glb...</div>
+    <button class="pill" id="debugBtn">Debug Hitboxes : OFF</button>
+  </div>
+
+  <div class="controls">
+    <div class="pad-group">
+      <div class="btn" id="btnLeft">◀</div>
+      <div class="btn" id="btnRight">▶</div>
+    </div>
+    <div class="pad-group">
+      <div class="btn btn-brake" id="btnBrake">FREIN</div>
+      <div class="btn btn-gas" id="btnGas">GAZ</div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("renderCanvas");
+    const engine = new BABYLON.Engine(canvas, true, {
+      preserveDrawingBuffer: false,
+      stencil: true,
+      powerPreference: "high-performance"
+    });
+
+    const state = { left: false, right: false, gas: false, brake: false, debug: false };
+
+    const bindBtn = (id, key) => {
+      const el = document.getElementById(id);
+      const down = (e) => { e.preventDefault(); state[key] = true; el.classList.add("active"); };
+      const up = (e) => { e.preventDefault(); state[key] = false; el.classList.remove("active"); };
+      el.addEventListener("pointerdown", down);
+      el.addEventListener("pointerup", up);
+      el.addEventListener("pointerleave", up);
+      el.addEventListener("pointercancel", up);
+    };
+    bindBtn("btnLeft", "left");
+    bindBtn("btnRight", "right");
+    bindBtn("btnGas", "gas");
+    bindBtn("btnBrake", "brake");
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "q" || e.key === "a") state.left = true;
+      if (e.key === "ArrowRight" || e.key === "d") state.right = true;
+      if (e.key === "ArrowUp" || e.key === "z" || e.key === "w") state.gas = true;
+      if (e.key === "ArrowDown" || e.key === "s") state.brake = true;
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "q" || e.key === "a") state.left = false;
+      if (e.key === "ArrowRight" || e.key === "d") state.right = false;
+      if (e.key === "ArrowUp" || e.key === "z" || e.key === "w") state.gas = false;
+      if (e.key === "ArrowDown" || e.key === "s") state.brake = false;
+    });
+
+    const createScene = async () => {
+      const scene = new BABYLON.Scene(engine);
+      scene.collisionsEnabled = true;
+
+      // 1. Eclairage HDRI IBL + Etalonnage cinema ACES + Bloom
+      const hdrTexture = BABYLON.CubeTexture.CreateFromPrefilteredData(
+        "https://playground.babylonjs.com/textures/environment.env",
+        scene
+      );
+      scene.environmentTexture = hdrTexture;
+      scene.environmentIntensity = 1.15;
+      scene.createDefaultSkybox(hdrTexture, true, 500, 0.28);
+
+      const camera = new BABYLON.FreeCamera("cam", new BABYLON.Vector3(0, 4, -23), scene);
+
+      const pipeline = new BABYLON.DefaultRenderingPipeline("pbrPipeline", true, scene, [camera]);
+      pipeline.samples = 2;
+      pipeline.imageProcessingEnabled = true;
+      pipeline.imageProcessing.toneMappingEnabled = true;
+      pipeline.imageProcessing.toneMappingType = BABYLON.ImageProcessingConfiguration.TONEMAPPING_ACES;
+      pipeline.imageProcessing.exposure = 1.05;
+      pipeline.bloomEnabled = true;
+      pipeline.bloomThreshold = 0.85;
+      pipeline.bloomWeight = 0.25;
+
+      // 2. Lumiere directionnelle + Ombres douces temps reel
+      const sun = new BABYLON.DirectionalLight("sun", new BABYLON.Vector3(-0.45, -1, 0.35), scene);
+      sun.position = new BABYLON.Vector3(20, 40, -20);
+      sun.intensity = 1.75;
+
+      const shadowGen = new BABYLON.ShadowGenerator(1024, sun);
+      shadowGen.useBlurExponentialShadowMap = true;
+      shadowGen.blurKernel = 16;
+
+      // 3. Arene avec murs epais solides (anti-tunneling)
+      const colliders = [];
+      const addWall = (name, w, h, d, x, y, z, colorHex, roughness = 0.3) => {
+        const box = BABYLON.MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
+        box.position.set(x, y, z);
+        const mat = new BABYLON.PBRMaterial(name + "_mat", scene);
+        mat.albedoColor = BABYLON.Color3.FromHexString(colorHex);
+        mat.roughness = roughness;
+        mat.metallic = 0.25;
+        box.material = mat;
+        box.checkCollisions = true;
+        box.receiveShadows = true;
+        colliders.push(box);
+        return box;
+      };
+
+      // Sol solide (epaisseur 2m)
+      addWall("ground", 70, 2, 70, 0, -1.0, 0, "#1e293b", 0.42);
+
+      // 4 murs exterieurs epais (1.5m d'epaisseur)
+      addWall("wallN", 70, 3, 1.5, 0, 1.5, 34.25, "#dc2626", 0.22);
+      addWall("wallS", 70, 3, 1.5, 0, 1.5, -34.25, "#dc2626", 0.22);
+      addWall("wallE", 1.5, 3, 70, 34.25, 1.5, 0, "#2563eb", 0.22);
+      addWall("wallW", 1.5, 3, 70, -34.25, 1.5, 0, "#2563eb", 0.22);
+
+      // Murs interieurs de slalom
+      addWall("slalom1", 14, 2.5, 1.5, -12, 1.25, 8, "#d97706", 0.28);
+      addWall("slalom2", 14, 2.5, 1.5, 12, 1.25, -8, "#d97706", 0.28);
+      addWall("pillarCenter", 3.5, 3.0, 3.5, 0, 1.5, 0, "#10b981", 0.2);
+
+      // 4. Enveloppe physique de la voiture (Hitbox invisible glissante)
+      const carCollider = BABYLON.MeshBuilder.CreateBox("carCollider", { width: 1.65, height: 1.0, depth: 3.2 }, scene);
+      carCollider.position.set(0, 0.55, -18);
+      carCollider.isVisible = false;
+      carCollider.checkCollisions = true;
+      carCollider.ellipsoid = new BABYLON.Vector3(0.85, 0.52, 1.6);
+      colliders.push(carCollider);
+
+      // 5. Chargement du maillage haute definition ToyCar.glb
+      // Essaie d'abord le fichier local du depot GitHub (./assets/models/ToyCar.glb), puis le serveur officiel Khronos
+      let result;
+      try {
+        result = await BABYLON.SceneLoader.ImportMeshAsync("", "./assets/models/", "ToyCar.glb", scene);
+      } catch (err) {
+        const fallbackUrl = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/ToyCar/glTF-Binary/ToyCar.glb";
+        result = await BABYLON.SceneLoader.ImportMeshAsync("", "", fallbackUrl, scene);
+      }
+
+      const carVisual = result.meshes[0];
+      carVisual.parent = carCollider;
+
+      result.meshes.forEach((m) => {
+        if (m.getTotalVertices() > 0) {
+          shadowGen.addShadowCaster(m);
+        }
+      });
+
+      // Normalisation automatique de l'echelle et centrage au sol
+      carVisual.computeWorldMatrix(true);
+      const bounds = carVisual.getHierarchyBoundingVectors(true);
+      const size = bounds.max.subtract(bounds.min);
+      const scaleFactor = 3.1 / Math.max(size.x, size.y, size.z);
+      carVisual.scaling.setAll(scaleFactor);
+
+      carVisual.computeWorldMatrix(true);
+      const scaledBounds = carVisual.getHierarchyBoundingVectors(true);
+      const center = scaledBounds.min.add(scaledBounds.max).scale(0.5);
+      carVisual.position.set(-center.x, -scaledBounds.min.y - 0.5, -center.z);
+
+      document.getElementById("status").textContent = "ToyCar.glb PBR + Collisions OK";
+
+      // 6. Bouton Debug Hitboxes (affiche les boites physiques vertes)
+      const wireMat = new BABYLON.StandardMaterial("wireMat", scene);
+      wireMat.wireframe = true;
+      wireMat.emissiveColor = new BABYLON.Color3(0.0, 1.0, 0.4);
+      wireMat.disableLighting = true;
+
+      document.getElementById("debugBtn").addEventListener("click", (e) => {
+        state.debug = !state.debug;
+        e.target.textContent = state.debug ? "Debug Hitboxes : ON" : "Debug Hitboxes : OFF";
+        e.target.classList.toggle("active", state.debug);
+        colliders.forEach((m) => {
+          m.showBoundingBox = state.debug;
+        });
+        carCollider.isVisible = state.debug;
+        if (state.debug) carCollider.material = wireMat;
+      });
+
+      // 7. Boucle physique avec sous-pas (anti-tunneling) et camera anti-mur
+      let speed = 0;
+      scene.onBeforeRenderObservable.add(() => {
+        const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
+        const throttle = (state.gas ? 1 : 0) - (state.brake ? 1 : 0);
+        const steer = (state.right ? 1 : 0) - (state.left ? 1 : 0);
+
+        if (throttle !== 0) {
+          speed += throttle * 26 * dt;
+        } else {
+          speed *= Math.pow(0.12, dt);
+        }
+        speed = Math.max(-11, Math.min(22, speed));
+
+        if (Math.abs(speed) > 0.25) {
+          carCollider.rotation.y += steer * 2.35 * (speed >= 0 ? 1 : -1) * dt;
+        }
+
+        const forward = new BABYLON.Vector3(
+          Math.sin(carCollider.rotation.y),
+          0,
+          Math.cos(carCollider.rotation.y)
+        );
+
+        // 2 sous-pas par image pour bloquer toute traversee de mur a haute vitesse
+        const subSteps = 2;
+        const stepDt = dt / subSteps;
+        for (let i = 0; i < subSteps; i++) {
+          const stepDisp = forward.scale(speed * stepDt);
+          stepDisp.y = -0.15 * stepDt * 60;
+          carCollider.moveWithCollisions(stepDisp);
+        }
+
+        // Camera poursuite avec lancer de rayon (ne passe jamais derriere un mur)
+        const targetFocus = carCollider.position.add(new BABYLON.Vector3(0, 0.85, 0));
+        const desiredCamPos = carCollider.position
+          .subtract(forward.scale(6.4))
+          .add(new BABYLON.Vector3(0, 2.5, 0));
+
+        const rayVec = desiredCamPos.subtract(targetFocus);
+        const rayDist = rayVec.length();
+        const ray = new BABYLON.Ray(targetFocus, rayVec.normalize(), rayDist);
+        const hit = scene.pickWithRay(ray, (m) => m.checkCollisions && m !== carCollider);
+
+        if (hit && hit.hit) {
+          camera.position = hit.pickedPoint.subtract(rayVec.normalize().scale(0.45));
+        } else {
+          camera.position = desiredCamPos;
+        }
+        camera.setTarget(targetFocus);
+      });
+
+      return scene;
+    };
+
+    createScene().then((scene) => {
+      engine.runRenderLoop(() => scene.render());
+      window.addEventListener("resize", () => engine.resize());
+    });
+  </script>
+</body>
+</html>
