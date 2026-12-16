@@ -36,6 +36,18 @@
       pointer-events: none;
       z-index: 10;
     }
+    .debug-bar {
+      position: fixed;
+      top: calc(env(safe-area-inset-top, 10px) + 52px);
+      right: calc(env(safe-area-inset-right, 10px) + 10px);
+      display: none;
+      gap: 6px;
+      pointer-events: auto;
+      z-index: 10;
+    }
+    .debug-bar.visible {
+      display: flex;
+    }
     .pill {
       pointer-events: auto;
       background: rgba(15, 23, 42, 0.84);
@@ -111,6 +123,12 @@
     <button class="pill" id="debugBtn">Debug Hitboxes : OFF</button>
   </div>
 
+  <div class="debug-bar" id="debugBar">
+    <button class="pill" id="btnRotateCar">Pivoter 90°</button>
+    <button class="pill" id="btnHeightDown">Sol -</button>
+    <button class="pill" id="btnHeightUp">Sol +</button>
+  </div>
+
   <div class="controls">
     <div class="pad-group">
       <div class="btn" id="btnLeft">◀</div>
@@ -124,7 +142,6 @@
 
   <script>
     const canvas = document.getElementById("renderCanvas");
-    // adaptToDeviceRatio = true pour une nettete HD sur ecran mobile
     const engine = new BABYLON.Engine(canvas, true, {
       preserveDrawingBuffer: false,
       stencil: true,
@@ -272,11 +289,14 @@
       addWall("pillarCenter", 3.5, 3.0, 3.5, 0, 1.5, 0, "#10b981", 0.2);
 
       // 4. Enveloppe physique de la voiture (Hitbox invisible glissante)
-      const carCollider = BABYLON.MeshBuilder.CreateBox("carCollider", { width: 1.65, height: 1.0, depth: 3.2 }, scene);
-      carCollider.position.set(0, 0.5, -18);
+      const BOX_W = 1.65;
+      const BOX_H = 1.0;
+      const BOX_D = 3.2;
+      const carCollider = BABYLON.MeshBuilder.CreateBox("carCollider", { width: BOX_W, height: BOX_H, depth: BOX_D }, scene);
+      carCollider.position.set(0, BOX_H * 0.5, -18);
       carCollider.isVisible = false;
       carCollider.checkCollisions = true;
-      carCollider.ellipsoid = new BABYLON.Vector3(0.85, 0.5, 1.6);
+      carCollider.ellipsoid = new BABYLON.Vector3(BOX_W * 0.5, BOX_H * 0.5, BOX_D * 0.5);
       colliders.push(carCollider);
 
       // 5. Chargement du maillage haute definition ToyCar.glb
@@ -295,56 +315,94 @@
       const carVisual = result.meshes[0];
       carVisual.parent = carHolder;
 
-      result.meshes.forEach((m) => {
-        if (m.getTotalVertices() > 0) {
-          shadowGen.addShadowCaster(m);
-        }
-      });
+      const geometryMeshes = result.meshes.filter((m) => m.getTotalVertices && m.getTotalVertices() > 0);
+      geometryMeshes.forEach((m) => shadowGen.addShadowCaster(m));
 
-      // Mesure en espace LOCAL de carCollider (corrige le decalage de 18m et l'orientation)
-      const getLocalBounds = () => {
+      // Calcul exact de la boite englobante en espace local de carCollider
+      const computeExactLocalBounds = () => {
         carCollider.computeWorldMatrix(true);
-        const worldBounds = carHolder.getHierarchyBoundingVectors(true);
+        carHolder.computeWorldMatrix(true);
+        carVisual.computeWorldMatrix(true);
+        result.meshes.forEach((m) => m.computeWorldMatrix(true));
+
+        let min = new BABYLON.Vector3(Infinity, Infinity, Infinity);
+        let max = new BABYLON.Vector3(-Infinity, -Infinity, -Infinity);
+
+        geometryMeshes.forEach((m) => {
+          m.refreshBoundingInfo();
+          const bb = m.getBoundingInfo().boundingBox;
+          min = BABYLON.Vector3.Minimize(min, bb.minimumWorld);
+          max = BABYLON.Vector3.Maximize(max, bb.maximumWorld);
+        });
+
         return {
-          min: worldBounds.min.subtract(carCollider.position),
-          max: worldBounds.max.subtract(carCollider.position)
+          min: min.subtract(carCollider.position),
+          max: max.subtract(carCollider.position)
         };
       };
 
-      // Etape A : Aligner la longueur de la voiture dans l'axe Z (avant/arriere)
-      let b = getLocalBounds();
-      let sz = b.max.subtract(b.min);
-      if (sz.x > sz.z * 1.15) {
-        carHolder.rotation.y = Math.PI / 2;
-      }
+      // Fonction d'alignement complet dans la hitbox (orientation + echelle + centrage + roues au sol)
+      let extraHeightOffset = 0;
+      const fitCarInHitbox = (autoOrient) => {
+        carHolder.position.set(0, 0, 0);
+        carHolder.scaling.setAll(1);
 
-      // Etape B : Mettre a l'echelle exacte de la hitbox (3.1m)
-      b = getLocalBounds();
-      sz = b.max.subtract(b.min);
-      const scaleFactor = 3.1 / Math.max(sz.x, sz.y, sz.z);
-      carHolder.scaling.setAll(scaleFactor);
+        let b = computeExactLocalBounds();
+        let sz = b.max.subtract(b.min);
 
-      // Etape C : Centrer parfaitement en X/Z et poser les roues au ras du sol (y = -0.5 local)
-      b = getLocalBounds();
-      const localCenter = b.min.add(b.max).scale(0.5);
-      carHolder.position.set(
-        -localCenter.x,
-        -b.min.y - 0.5,
-        -localCenter.z
-      );
+        if (autoOrient && sz.x > sz.z) {
+          carHolder.rotation.y = Math.PI / 2;
+          b = computeExactLocalBounds();
+          sz = b.max.subtract(b.min);
+        }
+
+        const scaleX = (BOX_W * 0.94) / Math.max(sz.x, 0.001);
+        const scaleY = (BOX_H * 0.96) / Math.max(sz.y, 0.001);
+        const scaleZ = (BOX_D * 0.94) / Math.max(sz.z, 0.001);
+        const uniformScale = Math.min(scaleX, scaleY, scaleZ);
+        carHolder.scaling.setAll(uniformScale);
+
+        b = computeExactLocalBounds();
+        const center = b.min.add(b.max).scale(0.5);
+        carHolder.position.set(
+          -center.x,
+          (-BOX_H * 0.5) - b.min.y + extraHeightOffset,
+          -center.z
+        );
+      };
+
+      // Orientation initiale : ToyCar.glb a son avant sur -X -> +Math.PI/2 l'aligne vers +Z
+      carHolder.rotation.y = Math.PI / 2;
+      fitCarInHitbox(false);
+
+      // Boutons d'ajustement manuel disponibles dans le mode Debug
+      document.getElementById("btnRotateCar").addEventListener("click", () => {
+        carHolder.rotation.y += Math.PI / 2;
+        fitCarInHitbox(false);
+      });
+      document.getElementById("btnHeightDown").addEventListener("click", () => {
+        extraHeightOffset -= 0.04;
+        fitCarInHitbox(false);
+      });
+      document.getElementById("btnHeightUp").addEventListener("click", () => {
+        extraHeightOffset += 0.04;
+        fitCarInHitbox(false);
+      });
 
       document.getElementById("status").textContent = "ToyCar.glb PBR + Collisions OK";
 
-      // 6. Bouton Debug Hitboxes (affiche les boites physiques vertes)
+      // 6. Bouton Debug Hitboxes (affiche les boites physiques vertes + outils d'alignement)
       const wireMat = new BABYLON.StandardMaterial("wireMat", scene);
       wireMat.wireframe = true;
       wireMat.emissiveColor = new BABYLON.Color3(0.0, 1.0, 0.4);
       wireMat.disableLighting = true;
 
+      const debugBar = document.getElementById("debugBar");
       document.getElementById("debugBtn").addEventListener("click", (e) => {
         state.debug = !state.debug;
         e.target.textContent = state.debug ? "Debug Hitboxes : ON" : "Debug Hitboxes : OFF";
         e.target.classList.toggle("active", state.debug);
+        debugBar.classList.toggle("visible", state.debug);
         colliders.forEach((m) => {
           m.showBoundingBox = state.debug;
         });
@@ -419,3 +477,4 @@
   </script>
 </body>
 </html>
+
